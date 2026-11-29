@@ -1,34 +1,27 @@
-# 🛗 Lift Management System — Multithreaded Elevator Simulator
+# 🛗 Lift Management System
 
-A multithreaded elevator simulation system built in **plain Java** as a Low-Level Design (LLD) project.
+A multithreaded elevator simulator in **plain Java**, built as a Low-Level Design (LLD) project. Three lifts serve floors 0–10 from a console menu. Each busy lift runs on its own thread, and passengers use a realistic two-step flow: call a lift from the hall, board, then choose a destination.
 
-The system simulates multiple elevators operating independently in real time. Each active elevator runs on its own worker thread and handles passenger requests using a realistic **2-Phase Call Flow (Hall Call → Boarding → Car Call)**, mimicking physical elevator mechanics.
+## ⚡ Highlights
 
----
+- **One thread per busy lift:** a lift starts a worker thread when it gets a request and the thread ends when the lift goes idle.
+- **Two-step call flow:** a hall call (floor + UP/DOWN) brings a lift. Destinations are asked only once its doors open at your floor, and you can add several stops.
+- **SCAN scheduling:** each lift keeps a min-heap of stops above it and a max-heap of stops below it (`PriorityBlockingQueue`). It finishes its current direction before reversing.
+- **Stale-stop re-bucketing:** if the lift has already passed a queued stop, the stop moves to the opposite queue instead of being skipped.
+- **Doors wait for the passenger:** at a pickup the lift thread waits on `wait()` until a destination arrives via `notifyAll()`, instead of closing on a timer.
+- **Nearest-lift dispatch:** `LiftService` picks the closest idle lift, or the closest lift already moving toward the passenger in their direction.
+- **No dependencies:** only the standard library (`Thread`, `synchronized`, `volatile`, `java.util.concurrent`).
 
-## ⚡ Highlights & Technical Key Points
-
-- **One Thread per Active Elevator**: Each lift operates on an isolated background thread (`Thread`, `Runnable`) without cross-elevator lock contention.
-- **Realistic 2-Phase Call Mechanics**: Decouples passenger floor pickup requests (Hall Call) from elevator destination selections (Car Call).
-- **SCAN Algorithm with Dual Min/Max Heaps**: Elevator continues moving in its current direction serving requested stops via `PriorityBlockingQueue` (min-heap for UP stops, max-heap for DOWN stops).
-- **Zero Busy-Waiting**: Elevators pause during passenger boarding using intrinsic monitor synchronization (`wait()` / `notifyAll()`) rather than CPU-intensive polling loops.
-- **Dynamic Queue Re-bucketing**: Automatically shifts stale stops to the opposing queue if an elevator passes a target floor before servicing it.
-- **Zero External Dependencies**: Standard Java 11+ concurrency primitives (`java.util.concurrent`, `volatile`, monitor locks).
-
----
-
-## 🏗️ Architecture & Class Diagram
+## 🏗️ Class Diagram
 
 ```mermaid
 classDiagram
     class App {
         +main(String[] args)
     }
-
     class DataSeeder {
         +addNewLift(int n) void
     }
-
     class LiftController {
         -LiftView liftView
         -LiftService liftService
@@ -36,27 +29,22 @@ classDiagram
         -waitForBoarding(Lift, int) void
         -waitForLiftsToFinish() void
     }
-
     class LiftView {
-        -Scanner scanner
         +getMenuChoice() int
         +getHallCallRequest() PassengerRequest
         +getDestinationFloors() List~Integer~
     }
-
     class LiftService {
         -LiftRepo repo
         +assignLift(int floor, LiftDirection dir) Lift
         +getAllLifts() List~Lift~
     }
-
     class LiftRepo {
         -LiftRepo instance$
         -List~Lift~ lifts
         +getInstance() LiftRepo$
         +addLift(Lift) void
     }
-
     class Lift {
         +int MIN_FLOOR$
         +int MAX_FLOOR$
@@ -72,14 +60,12 @@ classDiagram
         +awaitIdle() void
         +run() void
     }
-
     class LiftDirection {
         <<enumeration>>
         UP
         DOWN
         NONE
     }
-
     class LiftStatus {
         <<enumeration>>
         IDLE
@@ -87,7 +73,6 @@ classDiagram
         OPEN
         CLOSED
     }
-
     class PassengerRequest {
         -int floor
         -int directionChoice
@@ -105,82 +90,61 @@ classDiagram
     LiftView ..> PassengerRequest
 ```
 
-### 📁 Package Structure
-
-```text
-Lift Management/
-├── presentation-deck/          # Interactive Technical Presentation Deck (HTML/CSS/JS)
-│   ├── index.html
-│   ├── deck.css
-│   └── deck.js
-└── src/
-    ├── App.java
-    ├── DataSeeder.java
-    └── com/akshaya/liftmanagement/
-        ├── Lift.java           # Elevator domain model & Runnable worker thread
-        ├── LiftController.java # Controls user request lifecycle & boarding flow
-        ├── LiftService.java    # Dynamic elevator assignment & nearest-lift heuristics
-        ├── LiftRepo.java       # Thread-safe repository storing active elevators
-        ├── LiftView.java       # Console input interface & menu prompts
-        ├── PassengerRequest.java# Hall-call data record (floor + direction)
-        ├── LiftDirection.java  # Direction Enum (UP, DOWN, NONE)
-        ├── LiftStatus.java     # State Enum (IDLE, MOVING, OPEN, CLOSED)
-        └── util/
-            └── ConsoleScanner.java # Shared scanner utility
-```
-
----
-
-## 🔄 How a Request Works (2-Phase Flow)
+## 🔄 How a Request Works
 
 ```
-[Passenger at Floor X] ---> 1. Hall Call (Floor X + UP/DOWN Direction)
-                                 │
-                                 ▼
-                    LiftService assigns nearest Lift
-                                 │
-                                 ▼
-                    Lift travels to Floor X
-                                 │
-                                 ▼
-               Doors OPEN & Lift thread pauses on wait()
-                                 │
-                                 ▼
-[Passenger inside Lift] --> 2. Car Call (Destination Floor(s))
-                                 │
-                                 ▼
-                 notifyAll() wakes Lift worker thread
-                                 │
-                                 ▼
-               Lift services stops via SCAN Algorithm
+Passenger at floor X ──► 1. Hall call (floor X + UP/DOWN)
+                               │
+                               ▼
+                 LiftService assigns the nearest suitable lift
+                               │
+                               ▼
+                 Lift travels to floor X, doors open,
+                 lift thread waits on wait()
+                               │
+                               ▼
+Passenger inside ──────► 2. Car call (one or more destination floors)
+                               │
+                               ▼
+                 notifyAll() wakes the lift thread
+                               │
+                               ▼
+                 Lift serves the stops in SCAN order, then goes idle
 ```
 
----
+Timings: 3 seconds per floor, doors stay open 5 seconds at a drop-off.
 
-## 🚀 Building and Running
+## 🚀 Running
 
-### Prerequisites
-- **Java 11+** installed
+Requires Java 11 or later.
 
-### Compile & Run via CLI
 ```bash
-# Compile
 javac -d bin $(find src -name "*.java")
-
-# Execute
 java -cp bin App
 ```
 
----
+Choose `1` to call a lift, enter your floor and direction, then your destination floor(s). While lifts are moving you can call another one. Choose `2` to exit once the lifts finish.
 
-## 🛠️ Tech Stack & Skills Demonstrated
+## 📁 Project Structure
 
-- **Language**: Java 11+ (Plain Java)
-- **Concurrency & Multithreading**: `java.util.concurrent`, `PriorityBlockingQueue`, `Runnable`, `Thread`, `volatile`
-- **Synchronization**: Intrinsic monitor locks (`synchronized`), condition notifications (`wait()` / `notifyAll()`)
-- **Software Patterns**: Singleton (`LiftRepo`), Strategy / Dispatcher (`LiftService`), Layered MVC Architecture
-
----
+```text
+Lift-Management-System/
+├── src/
+│   ├── App.java                  Entry point: seeds 3 lifts and starts the menu
+│   ├── DataSeeder.java
+│   └── com/akshaya/liftmanagement/
+│       ├── Lift.java             Lift state, SCAN queues and the worker thread
+│       ├── LiftController.java   Request flow: hall call → boarding → car call
+│       ├── LiftService.java      Nearest-lift assignment
+│       ├── LiftRepo.java         Singleton list of lifts
+│       ├── LiftView.java         Console menu and input
+│       ├── PassengerRequest.java Hall call (floor + direction)
+│       ├── LiftDirection.java    UP, DOWN, NONE
+│       ├── LiftStatus.java       IDLE, MOVING, OPEN, CLOSED
+│       └── util/ConsoleScanner.java
+└── presentation-deck/            Technical presentation (open index.html)
+```
 
 ## 📝 License
-This project is open source and available under the [MIT License](LICENSE).
+
+[MIT](LICENSE)
