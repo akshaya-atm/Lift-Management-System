@@ -92,27 +92,41 @@ classDiagram
 
 ## 🔄 How a Request Works
 
-```
-Passenger at floor X ──► 1. Hall call (floor X + UP/DOWN)
-                               │
-                               ▼
-                 LiftService assigns the nearest suitable lift
-                               │
-                               ▼
-                 Lift travels to floor X, doors open,
-                 lift thread waits on wait()
-                               │
-                               ▼
-Passenger inside ──────► 2. Car call (one or more destination floors)
-                               │
-                               ▼
-                 notifyAll() wakes the lift thread
-                               │
-                               ▼
-                 Lift serves the stops in SCAN order, then goes idle
+```mermaid
+sequenceDiagram
+    actor P as Passenger
+    participant C as LiftController
+    participant S as LiftService
+    participant L as Lift
+    P->>C: Call from a floor and choose UP or DOWN
+    C->>S: assignLift(floor, direction)
+    alt No eligible lift
+        S-->>C: No lift available
+        C-->>P: Show message and return to menu
+    else Lift assigned
+        S-->>C: Nearest eligible lift
+        C->>L: requestPickup(floor)
+        L->>L: Start a worker if idle
+        C->>C: Wait for arrival and open doors
+        L->>L: Open doors and wait for destinations
+        C-->>P: Ask for destination floors
+        P->>C: Select one or more stops
+        C->>L: requestTrip(floors)
+        L->>L: Queue stops and notifyAll()
+        par Console
+            C-->>P: Return to menu
+        and Lift worker
+            L->>L: Serve stops in SCAN order
+            L->>L: Go idle when both queues are empty
+        end
+    end
 ```
 
-Timings: 3 seconds per floor, doors stay open 5 seconds at a drop-off.
+**Dispatch.** The service compares idle lifts with lifts heading in the requested direction that have yet to pass the pickup floor. It selects the closest eligible lift. If none qualifies, the passenger can retry from the menu.
+
+**Boarding.** The controller checks the floor and door status every 150 ms. At pickup, the lift worker waits for destination input. Once the controller submits the stops, the console can accept another call while the lift moves.
+
+**Timing.** Travel takes 3 seconds per floor. At a drop-off, the doors stay open for 5 seconds.
 
 ## 🚀 Running
 
@@ -142,7 +156,8 @@ Lift-Management-System/
 │       ├── LiftDirection.java    UP, DOWN, NONE
 │       ├── LiftStatus.java       IDLE, MOVING, OPEN, CLOSED
 │       └── util/ConsoleScanner.java
-└── presentation-deck/            Technical presentation (open index.html)
+├── LICENSE
+└── README.md
 ```
 
 ## 📝 License
